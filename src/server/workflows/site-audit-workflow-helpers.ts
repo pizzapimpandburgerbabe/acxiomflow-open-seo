@@ -10,6 +10,27 @@ import { crawlerHeadersFor, type CrawlerAccess } from "@/shared/crawler-access";
 
 const CRAWL_USER_AGENT = "OpenSEO-Audit/1.0";
 
+// Fetch errors can contain URLs. Never log query strings, request headers,
+// credentials, or arbitrary thrown objects.
+function describeFetchError(error: unknown) {
+  return error instanceof Error
+    ? {
+        name: error.name,
+        message: error.message
+          .replace(/https?:\/\/[^\s"'<>]+/gi, "[url]")
+          .slice(0, 300),
+      }
+    : { name: "UnknownError", message: "Non-Error rejection" };
+}
+
+function isTransientFetchError(error: unknown): boolean {
+  return (
+    error instanceof TypeError ||
+    (error instanceof Error &&
+      ["TimeoutError", "NetworkError", "AbortError"].includes(error.name))
+  );
+}
+
 /** Parse `Link: <url>; rel="canonical"` response headers. */
 function parseLinkHeaderCanonical(
   linkHeader: string | null,
@@ -36,24 +57,52 @@ async function fetchPage(
   throttle: CrawlThrottle,
   access: CrawlerAccess | null | undefined,
 ) {
+  let transportRetried = false;
   for (let attempt = 1; ; attempt++) {
     if (!(await throttle.ready())) return null;
-    const startedAt = Date.now();
+    let startedAt = Date.now();
     // Manual redirect handling: each hop is recorded as its own page row and
     // its target is enqueued by the frontier, so redirect chains and loops are
     // detectable from the recorded rows. Trailing-slash redirects (/docs ->
     // /docs/) need no special handling: normalizeUrl preserves trailing
     // slashes, so /docs and /docs/ are distinct URLs and the redirect resolves
     // to its canonical target instead of cycling back to its own source.
-    const response = await fetch(url, {
-      headers: {
-        "User-Agent": CRAWL_USER_AGENT,
-        Accept: "text/html,application/xhtml+xml",
-        ...crawlerHeadersFor(url, access),
-      },
-      redirect: "manual",
-      signal: AbortSignal.timeout(15_000),
-    });
+    const request = () =>
+      fetch(url, {
+        headers: {
+          "User-Agent": CRAWL_USER_AGENT,
+          Accept: "text/html,application/xhtml+xml",
+          ...crawlerHeadersFor(url, access),
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(15_000),
+      });
+    let response: Response;
+    try {
+      response = await request();
+    } catch (error) {
+      if (
+        transportRetried ||
+        !isTransientFetchError(error) ||
+        throttle.checkpointFailed
+      ) {
+        throw error;
+      }
+      transportRetried = true;
+      const durationMs = Date.now() - startedAt;
+      const details = describeFetchError(error);
+      // Keep the existing origin pacing, cooldown and chunk deadline. Never
+      // bypass them or reset the independent 429 retry counter.
+      if (!(await throttle.ready())) throw error;
+      console.info("site_audit:transport_retry", {
+        origin: new URL(url).origin,
+        errorName: details.name,
+        errorMessage: details.message,
+        durationMs,
+      });
+      startedAt = Date.now();
+      response = await request();
+    }
     const result = {
       response,
       responseTimeMs: Date.now() - startedAt,
@@ -244,7 +293,14 @@ export async function crawlPage(
     // error that lets the scheduler continue making requests.
     if (throttle.checkpointFailed) throw error;
     const responseTimeMs = Date.now() - startTime;
-    console.warn(`Failed to crawl ${url}:`, error);
+    const details = describeFetchError(error);
+    console.warn("site_audit:crawl_failed", {
+      origin: new URL(url).origin,
+      pathname: new URL(url).pathname,
+      errorName: details.name,
+      errorMessage: details.message,
+      elapsedMs: responseTimeMs,
+    });
     return emptyPageResult({
       url,
       statusCode: 0,

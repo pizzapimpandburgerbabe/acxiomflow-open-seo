@@ -76,9 +76,11 @@ function groupIssues(issues: AuditIssueRow[]): IssueGroup[] {
 export function IssuesView({
   issues,
   tabs,
+  incompleteCoverage = false,
 }: {
   issues: AuditIssueRow[];
   tabs: ReactNode;
+  incompleteCoverage?: boolean;
 }) {
   const groups = useMemo(() => groupIssues(issues), [issues]);
 
@@ -100,7 +102,11 @@ export function IssuesView({
         <EmptyState
           variant="plain"
           title="No issues recorded for this audit."
-          description="Either the site is in great shape, or this audit ran before issue checks existed — run a new audit to get the full report."
+          description={
+            incompleteCoverage
+              ? "Some pages could not be audited. No issues recorded is not a clean site verdict; inspect failed URLs in the Pages tab."
+              : "Either the checked pages are healthy, or this audit ran before issue checks existed — run a new audit to get the full report."
+          }
         />
       ) : (
         <div>

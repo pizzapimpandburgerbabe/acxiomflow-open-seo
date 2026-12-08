@@ -1,6 +1,7 @@
 import { MetricsTable } from "@/client/components/MetricsTable";
 import { useMemo, type ReactNode } from "react";
 import { ShieldAlert } from "lucide-react";
+import { summarizeAuditCoverage } from "@/shared/audit-coverage";
 import {
   exportIssues,
   exportPages,
@@ -55,6 +56,7 @@ export function ResultsView({
   const activeTab =
     tab === "performance" && !hasPerformanceTab ? "issues" : tab;
   const stats = useResultStats(pages, lighthouse);
+  const coverage = useMemo(() => summarizeAuditCoverage(pages), [pages]);
   const blockedCount = useMemo(
     () => pages.filter((page) => page.fetchClass === "blocked").length,
     [pages],
@@ -132,17 +134,35 @@ export function ResultsView({
         </Alert>
       )}
 
+      {coverage.incomplete && (
+        <Alert variant="warning">
+          <ShieldAlert />
+          <AlertTitle>Incomplete audit coverage</AlertTitle>
+          <AlertDescription>
+            {`${coverage.readable}/${coverage.attempted} URLs classified; ${coverage.unreadable} unreadable, including ${coverage.transportErrors} transport failures.`}{" "}
+            Zero issues does not establish a healthy site.
+          </AlertDescription>
+        </Alert>
+      )}
+
       <RenderingWarnings data={data} />
 
       <StatsStrip
         pagesCrawled={audit.pagesCrawled}
+        incompleteCoverage={coverage.incomplete}
         issues={issues}
         totalLighthouse={lighthouse.length}
         averageResponseMs={stats.averageResponseMs}
         lighthouseSummary={stats.lighthouseSummary}
       />
 
-      {activeTab === "issues" && <IssuesView issues={issues} tabs={tabs} />}
+      {activeTab === "issues" && (
+        <IssuesView
+          issues={issues}
+          tabs={tabs}
+          incompleteCoverage={coverage.incomplete}
+        />
+      )}
       {activeTab === "pages" && (
         <PagesTable
           pages={pages}
@@ -267,12 +287,14 @@ interface StatItem {
 
 function StatsStrip({
   pagesCrawled,
+  incompleteCoverage,
   issues,
   totalLighthouse,
   averageResponseMs,
   lighthouseSummary,
 }: {
   pagesCrawled: number;
+  incompleteCoverage: boolean;
   issues: AuditResultsData["issues"];
   totalLighthouse: number;
   averageResponseMs: number;
@@ -291,12 +313,13 @@ function StatsStrip({
     return counts;
   }, [issues]);
 
+  const clean = issues.length === 0 && !incompleteCoverage;
   const items: StatItem[] = [
     { label: "Pages crawled", value: String(pagesCrawled) },
     {
       label: "Issues found",
       value: String(issues.length),
-      valueClass: issues.length === 0 ? "text-success" : "",
+      valueClass: clean ? "text-success" : "",
       sub: issues.length > 0 && (
         <span className="flex flex-wrap items-center gap-1">
           {(["critical", "warning", "info"] as const).map((severity) =>
