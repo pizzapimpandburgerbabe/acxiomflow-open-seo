@@ -44,6 +44,18 @@ describe("summarizeAuditCoverage", () => {
     expect(summarizeAuditCoverage([]).incomplete).toBe(true);
   });
 
+  it("does not count a missing HTTP status as a classified response", () => {
+    expect(
+      summarizeAuditCoverage([{ statusCode: null, fetchClass: "ok" }]),
+    ).toEqual({
+      attempted: 1,
+      readable: 0,
+      unreadable: 1,
+      transportErrors: 0,
+      incomplete: true,
+    });
+  });
+
   it("accepts successfully retrieved pages", () => {
     expect(
       summarizeAuditCoverage([{ statusCode: 200, fetchClass: "ok" }])
