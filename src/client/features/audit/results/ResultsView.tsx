@@ -139,11 +139,8 @@ export function ResultsView({
           <ShieldAlert />
           <AlertTitle>Incomplete audit coverage</AlertTitle>
           <AlertDescription>
-            {coverage.readable} of {coverage.attempted} recorded URLs returned
-            a classified HTTP response. {coverage.unreadable} could not be
-            audited, including {coverage.transportErrors} transport failures.
-            A zero-issue report does not prove these pages are healthy. Recheck
-            failed URLs independently before changing the site.
+            {`${coverage.readable}/${coverage.attempted} URLs classified; ${coverage.unreadable} unreadable, including ${coverage.transportErrors} transport failures.`}{" "}
+            Zero issues does not establish a healthy site.
           </AlertDescription>
         </Alert>
       )}
@@ -316,13 +313,13 @@ function StatsStrip({
     return counts;
   }, [issues]);
 
+  const clean = issues.length === 0 && !incompleteCoverage;
   const items: StatItem[] = [
     { label: "Pages crawled", value: String(pagesCrawled) },
     {
       label: "Issues found",
       value: String(issues.length),
-      valueClass:
-        issues.length === 0 && !incompleteCoverage ? "text-success" : "",
+      valueClass: clean ? "text-success" : "",
       sub: issues.length > 0 && (
         <span className="flex flex-wrap items-center gap-1">
           {(["critical", "warning", "info"] as const).map((severity) =>

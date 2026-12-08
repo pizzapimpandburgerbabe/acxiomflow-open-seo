@@ -40,6 +40,73 @@ afterEach(() => {
 });
 
 describe("crawlPage", () => {
+  it("recovers a transient fetch rejection with one paced retry", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubFetch({ status: 200 });
+    fetchMock.mockRejectedValueOnce(new TypeError("Network connection lost"));
+
+    const pending = crawl();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+
+    const page = await pending;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(page?.statusCode).toBe(200);
+    expect(page?.fetchClass).toBe("ok");
+    expect(page?.rateLimited).toBe(false);
+  });
+
+  it("records repeated transport failures without unlimited retries", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubFetch({ status: 200 });
+    fetchMock.mockRejectedValue(new TypeError("Network connection lost"));
+
+    const pending = crawl();
+    await vi.advanceTimersByTimeAsync(2_000);
+    const page = await pending;
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(page?.statusCode).toBe(0);
+    expect(page?.fetchClass).toBe("error");
+  });
+
+  it("does not retry outside the chunk deadline", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubFetch({ status: 200 });
+    fetchMock.mockRejectedValue(new TypeError("Network connection lost"));
+    const throttle = createCrawlThrottle(Date.now() + 500);
+
+    const page = await crawlPage(PAGE_URL, 0, false, throttle);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(page?.statusCode).toBe(0);
+  });
+
+  it("does not retry a non-transport exception", async () => {
+    const fetchMock = stubFetch({ status: 200 });
+    fetchMock.mockRejectedValue(new Error("Invalid request"));
+
+    const page = await crawl();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(page?.fetchClass).toBe("error");
+  });
+
+  it("preserves the HTTP 403 after a recovered transport rejection", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubFetch({ status: 403 });
+    fetchMock.mockRejectedValueOnce(new TypeError("Network connection lost"));
+
+    const pending = crawl();
+    await vi.advanceTimersByTimeAsync(2_000);
+    const page = await pending;
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(page?.statusCode).toBe(403);
+    expect(page?.fetchClass).toBe("blocked");
+  });
+
   it("waits out the server's Retry-After and keeps the retried page", async () => {
     vi.useFakeTimers();
     const fetchMock = stubFetch(
