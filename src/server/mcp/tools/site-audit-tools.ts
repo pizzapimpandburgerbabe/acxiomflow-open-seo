@@ -10,6 +10,7 @@ import {
   ISSUE_SEVERITY_ORDER,
 } from "@/shared/audit-issues";
 import { PAGE_FETCH_CLASSES } from "@/shared/audit-fetch-class";
+import { summarizeAuditCoverage } from "@/shared/audit-coverage";
 import { mcpResponse } from "@/server/mcp/formatters";
 import { buildProjectMeta } from "@/server/mcp/context";
 import {
@@ -259,6 +260,7 @@ export const getAuditIssuesTool = {
       .object({
         summary: z.array(looseObjectOutputSchema),
         issues: z.array(looseObjectOutputSchema),
+        coverage: looseObjectOutputSchema,
         ...optionalMetaOutputSchema,
       })
       .passthrough(),
@@ -270,6 +272,9 @@ export const getAuditIssuesTool = {
   },
   handler: withMcpProjectAuth(async (args: IssuesArgs, context) => {
     const audit = await resolveAudit(args.projectId, args.auditId);
+    const coverage = summarizeAuditCoverage(
+      await AuditRepository.getPagesForAudit(audit.id),
+    );
     const unsorted = await AuditRepository.getIssuesForAudit(audit.id, {
       severity: args.severity,
       issueType: args.issueType,
@@ -331,14 +336,17 @@ export const getAuditIssuesTool = {
             "Full issue rows with how_to_fix instructions are in structuredContent.issues.",
           ].join("\n");
 
+    const coverageNote = coverage.incomplete
+      ? `Incomplete audit coverage: ${coverage.readable}/${coverage.attempted} recorded URLs classified; ${coverage.unreadable} unreadable (${coverage.transportErrors} transport failures). Do not interpret zero issues as a clean site verdict. Inspect failed pages and independently verify their HTTP status.\n\n`
+      : "";
     return mcpResponse({
-      text,
+      text: coverageNote + text,
       meta: buildProjectMeta(
         context,
         args.projectId,
         auditPath(args.projectId, audit.id),
       ),
-      structuredContent: { summary, issues },
+      structuredContent: { summary, issues, coverage },
     });
   }),
 };
