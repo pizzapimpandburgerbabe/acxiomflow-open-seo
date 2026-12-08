@@ -321,7 +321,8 @@ function StatsStrip({
     {
       label: "Issues found",
       value: String(issues.length),
-      valueClass: issues.length === 0 && !incompleteCoverage ? "text-success" : "",
+      valueClass:
+        issues.length === 0 && !incompleteCoverage ? "text-success" : "",
       sub: issues.length > 0 && (
         <span className="flex flex-wrap items-center gap-1">
           {(["critical", "warning", "info"] as const).map((severity) =>
